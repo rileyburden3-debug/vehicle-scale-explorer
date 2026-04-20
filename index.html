@@ -1,0 +1,612 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Vehicle Scale Explorer</title>
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg:     #0a0d0f;
+    --panel:  #0f1519;
+    --accent: #f59e0b;
+    --accent2:#ef4444;
+    --accent3:#22d3ee;
+    --green:  #4ade80;
+    --text:   #e2e8f0;
+    --dim:    #64748b;
+    --gold:   #fbbf24;
+  }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Space Mono', monospace;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* road texture stripes */
+  body::before {
+    content:''; position:fixed; inset:0; pointer-events:none; z-index:0;
+    background-image:
+      repeating-linear-gradient(
+        180deg,
+        transparent 0px, transparent 60px,
+        rgba(255,255,255,.015) 60px, rgba(255,255,255,.015) 62px
+      ),
+      radial-gradient(ellipse at 20% 50%, rgba(245,158,11,.04) 0%, transparent 60%),
+      radial-gradient(ellipse at 80% 50%, rgba(34,211,238,.03) 0%, transparent 60%);
+  }
+
+  header {
+    position:relative; z-index:10; text-align:center;
+    padding:28px 20px 16px;
+    border-bottom:1px solid rgba(245,158,11,.2);
+    background: linear-gradient(180deg, rgba(245,158,11,.06) 0%, transparent 100%);
+  }
+  header h1 {
+    font-family:'Orbitron',sans-serif;
+    font-size:clamp(1.1rem,4vw,2.4rem);
+    font-weight:900; letter-spacing:.12em;
+    background:linear-gradient(135deg,var(--accent) 0%,var(--accent2) 50%,var(--accent3) 100%);
+    -webkit-background-clip:text; -webkit-text-fill-color:transparent; background-clip:text;
+    margin-bottom:6px;
+  }
+  header p { color:var(--dim); font-size:.68rem; letter-spacing:.1em; text-transform:uppercase; }
+
+  /* ── PICKER ── */
+  .picker {
+    position:relative; z-index:10;
+    display:flex; flex-wrap:wrap; gap:10px;
+    justify-content:center; align-items:flex-end;
+    padding:16px 20px 8px;
+  }
+  .pick-group { display:flex; flex-direction:column; gap:5px; align-items:center; }
+  .pick-group label { font-size:.55rem; letter-spacing:.15em; color:var(--dim); text-transform:uppercase; }
+  .pick-group select {
+    font-family:'Space Mono',monospace; font-size:.65rem;
+    background:rgba(10,14,18,.97); color:var(--text);
+    border:1px solid rgba(245,158,11,.35);
+    padding:7px 10px; cursor:pointer; outline:none;
+    min-width:220px; border-radius:3px;
+  }
+  .pick-group select:focus { border-color:var(--accent); }
+  .compare-btn {
+    font-family:'Orbitron',sans-serif; font-size:.62rem; letter-spacing:.12em;
+    padding:9px 22px; border:1px solid var(--accent);
+    background:rgba(245,158,11,.12); color:var(--accent);
+    cursor:pointer; border-radius:3px; text-transform:uppercase;
+    transition:all .2s; margin-bottom:1px;
+  }
+  .compare-btn:hover { background:rgba(245,158,11,.25); box-shadow:0 0 16px rgba(245,158,11,.35); }
+
+  /* ── SCALE VIEW ── */
+  .scale-wrap { position:relative; z-index:5; padding:14px 0 0; }
+  .scale-label {
+    text-align:center; font-size:.56rem; letter-spacing:.1em;
+    color:var(--dim); text-transform:uppercase; margin-bottom:10px; padding:0 16px;
+    line-height:1.6;
+  }
+
+  /* road lane behind scale view */
+  .road-lane {
+    position:relative;
+    background: linear-gradient(180deg,
+      rgba(30,30,30,0) 0%,
+      rgba(30,35,30,.6) 30%,
+      rgba(40,40,40,.7) 50%,
+      rgba(30,35,30,.6) 70%,
+      rgba(30,30,30,0) 100%);
+    border-top:2px solid rgba(245,158,11,.15);
+    border-bottom:2px solid rgba(245,158,11,.15);
+    padding:10px 0 4px;
+  }
+  .road-dashes {
+    position:absolute; bottom:8px; left:0; right:0; height:4px;
+    background: repeating-linear-gradient(
+      90deg,
+      rgba(255,220,50,.35) 0px, rgba(255,220,50,.35) 40px,
+      transparent 40px, transparent 80px
+    );
+  }
+  .canvas-scroll {
+    overflow-x:auto; overflow-y:hidden; width:100%; padding:0 20px 14px;
+    scrollbar-color:rgba(245,158,11,.4) rgba(255,255,255,.05); scrollbar-width:thin;
+  }
+  .canvas-scroll::-webkit-scrollbar { height:6px; }
+  .canvas-scroll::-webkit-scrollbar-track { background:rgba(255,255,255,.05); }
+  .canvas-scroll::-webkit-scrollbar-thumb { background:rgba(245,158,11,.4); border-radius:3px; }
+  .canvas-inner { display:flex; align-items:flex-end; gap:0; min-height:200px; }
+  .obj-col {
+    display:flex; flex-direction:column; align-items:center;
+    justify-content:flex-end; flex-shrink:0; padding:0 18px 10px;
+  }
+  .vehicle-icon { flex-shrink:0; display:flex; align-items:flex-end; justify-content:center; }
+  .obj-col-label { margin-top:9px; display:flex; flex-direction:column; align-items:center; gap:3px; }
+  .obj-col-name {
+    font-family:'Orbitron',sans-serif; font-size:.55rem;
+    letter-spacing:.07em; color:var(--text); text-align:center; max-width:110px; line-height:1.4;
+  }
+  .obj-col-type { font-size:.48rem; letter-spacing:.1em; text-transform:uppercase; text-align:center; }
+
+  /* ── CMP PANEL ── */
+  .cmp-panel {
+    position:relative; z-index:10;
+    max-width:880px; margin:14px auto 20px;
+    background:rgba(8,12,16,.95);
+    border:1px solid rgba(245,158,11,.18);
+    border-radius:6px; padding:20px 24px; display:none;
+  }
+  .cmp-panel.visible { display:block; }
+  .cmp-header {
+    font-family:'Orbitron',sans-serif; font-size:.58rem; letter-spacing:.2em;
+    color:var(--accent); text-transform:uppercase; margin-bottom:14px;
+  }
+  .cmp-objects {
+    display:flex; align-items:flex-end; justify-content:center;
+    gap:22px; flex-wrap:wrap; margin-bottom:16px;
+  }
+  .cmp-obj { display:flex; flex-direction:column; align-items:center; gap:7px; flex:0 0 auto; }
+  .cmp-name { font-family:'Orbitron',sans-serif; font-size:.62rem; letter-spacing:.08em; text-align:center; }
+  .cmp-stat { font-size:.58rem; color:var(--dim); text-align:center; }
+  .cmp-vs {
+    font-family:'Orbitron',sans-serif; font-size:1rem;
+    color:rgba(245,158,11,.4); font-weight:900; flex-shrink:0;
+    align-self:center;
+  }
+  .cmp-ratio { font-size:.85rem; color:var(--gold); font-weight:700; text-align:center; margin-bottom:10px; }
+  .cmp-desc { font-size:.66rem; color:var(--dim); line-height:1.9; }
+  .cmp-desc strong { color:var(--text); }
+  .scale-note { font-size:.55rem; color:rgba(245,158,11,.5); text-align:center; margin-top:10px; letter-spacing:.07em; }
+
+
+  /* ── GRID ── */
+  .browser-wrap { position:relative; z-index:10; max-width:940px; margin:0 auto 60px; padding:0 16px; }
+  .browser-title {
+    font-family:'Orbitron',sans-serif; font-size:.58rem; letter-spacing:.2em;
+    color:var(--dim); text-transform:uppercase; text-align:center; margin-bottom:12px;
+  }
+  .cat-tabs { display:flex; gap:6px; justify-content:center; flex-wrap:wrap; margin-bottom:12px; }
+  .cat-tab {
+    font-family:'Orbitron',sans-serif; font-size:.54rem; letter-spacing:.08em;
+    padding:5px 12px; border:1px solid rgba(245,158,11,.22);
+    background:rgba(245,158,11,.03); color:var(--dim);
+    cursor:pointer; border-radius:2px; text-transform:uppercase; transition:all .2s;
+  }
+  .cat-tab.active, .cat-tab:hover {
+    border-color:var(--accent); color:var(--accent); background:rgba(245,158,11,.1);
+  }
+  .search-bar {
+    width:100%; margin-bottom:12px;
+    font-family:'Space Mono',monospace; font-size:.65rem;
+    background:rgba(10,14,18,.95); color:var(--text);
+    border:1px solid rgba(245,158,11,.2); padding:8px 14px;
+    outline:none; border-radius:3px; display:block;
+  }
+  .search-bar:focus { border-color:var(--accent); }
+  .search-bar::placeholder { color:var(--dim); }
+  .count-badge { font-size:.52rem; color:var(--dim); text-align:center; margin-bottom:8px; letter-spacing:.05em; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(130px,1fr)); gap:8px; }
+  .grid-card {
+    background:rgba(10,14,20,.88); border:1px solid rgba(255,255,255,.07);
+    border-radius:5px; padding:12px 8px;
+    display:flex; flex-direction:column; align-items:center; gap:6px;
+    cursor:pointer; transition:all .2s; text-align:center;
+  }
+  .grid-card:hover { border-color:rgba(245,158,11,.45); background:rgba(245,158,11,.06); }
+  .grid-card.sel-a { border-color:var(--accent3); box-shadow:0 0 8px rgba(34,211,238,.3); }
+  .grid-card.sel-b { border-color:var(--accent2); box-shadow:0 0 8px rgba(239,68,68,.3); }
+  .grid-emoji { font-size:2rem; line-height:1; }
+  .grid-name { font-family:'Orbitron',sans-serif; font-size:.5rem; letter-spacing:.05em; line-height:1.4; color:var(--text); }
+  .grid-type { font-size:.44rem; letter-spacing:.08em; text-transform:uppercase; }
+  .grid-length { font-size:.48rem; color:var(--dim); }
+  .pick-hint { text-align:center; font-size:.55rem; color:var(--dim); letter-spacing:.07em; margin-top:10px; }
+  .pick-hint .a { color:var(--accent3); } .pick-hint .b { color:var(--accent2); }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>🚗 VEHICLE SCALE EXPLORER</h1>
+  <p>50+ vehicles — true scale comparison from bicycles to aircraft carriers</p>
+</header>
+
+<div class="picker">
+  <div class="pick-group">
+    <label>Vehicle A</label>
+    <select id="selA"></select>
+  </div>
+  <button class="compare-btn" onclick="runCompare()">Compare ▶</button>
+  <div class="pick-group">
+    <label>Vehicle B</label>
+    <select id="selB"></select>
+  </div>
+</div>
+
+<div class="scale-wrap">
+  <p class="scale-label" id="scaleLabel">Select two vehicles and click Compare</p>
+  <div class="road-lane">
+    <div class="canvas-scroll">
+      <div class="canvas-inner" id="canvasInner"></div>
+    </div>
+    <div class="road-dashes"></div>
+  </div>
+</div>
+
+<div class="cmp-panel" id="cmpPanel">
+  <div class="cmp-header">🔧 Scale Comparison</div>
+  <div class="cmp-objects" id="cmpObjects"></div>
+  <div class="cmp-ratio" id="cmpRatio"></div>
+  <div class="cmp-desc" id="cmpDesc"></div>
+  <div class="scale-note" id="scaleNote"></div>
+</div>
+
+<div class="browser-wrap">
+  <div class="browser-title">Browse All Vehicles</div>
+  <div class="cat-tabs" id="catTabs"></div>
+  <input class="search-bar" id="searchBar" placeholder="🔍  Search vehicles…" oninput="renderGrid()">
+  <div class="count-badge" id="countBadge"></div>
+  <div class="grid" id="objectGrid"></div>
+  <p class="pick-hint">Tap → <span class="a">Vehicle A</span> &nbsp;|&nbsp; Tap another → <span class="b">Vehicle B</span> &nbsp;|&nbsp; Then Compare</p>
+</div>
+
+<script>
+// ═══════════════════════════════════════════════════════
+//  DATA  — lengthM = overall length in metres
+// ═══════════════════════════════════════════════════════
+const VEHICLES = [
+
+  // ── BIKES & SMALL ────────────────────────────────────
+  {id:'bmx',         name:'BMX Bike',          type:'bike',         lengthM:1.6,   emoji:'🚲', color:'#ef4444',
+   desc:'A small, lightweight stunt bike loved by kids worldwide. At just 1.6 m long, it\'s one of the smallest rideable vehicles.'},
+  {id:'scooter',     name:'Kick Scooter',       type:'bike',         lengthM:0.9,   emoji:'🛴', color:'#f97316',
+   desc:'The humble kick scooter — under a metre long and light enough to carry under your arm.'},
+  {id:'motorcycle',  name:'Harley-Davidson',    type:'bike',         lengthM:2.4,   emoji:'🏍', color:'#1a1a1a',
+   desc:'An iconic American motorcycle. The Fat Boy model stretches 2.4 m and weighs over 300 kg.'},
+  {id:'dirt_bike',   name:'Dirt Bike',          type:'bike',         lengthM:2.1,   emoji:'🏍', color:'#f59e0b',
+   desc:'Built for off-road thrills. Lightweight and nimble at about 2.1 m long.'},
+
+  // ── CARS ─────────────────────────────────────────────
+  {id:'mini',        name:'Mini Cooper',        type:'car',          lengthM:3.8,   emoji:'🚗', color:'#3b82f6',
+   desc:'One of the most iconic small cars ever made. At 3.8 m it\'s famously easy to park anywhere in the city.'},
+  {id:'camry',       name:'Toyota Camry',       type:'car',          lengthM:4.9,   emoji:'🚗', color:'#64748b',
+   desc:'America\'s best-selling car for decades. A solid family sedan at just under 5 metres.'},
+  {id:'f150',        name:'Ford F-150',         type:'car',          lengthM:5.9,   emoji:'🛻', color:'#1e40af',
+   desc:'The best-selling vehicle in America for over 40 years. A full-size pickup truck at nearly 6 metres long.'},
+  {id:'hummer',      name:'Hummer H2',          type:'car',          lengthM:5.2,   emoji:'🚙', color:'#78716c',
+   desc:'The ultimate road monster. At 5.2 m and 2.7 m wide, it\'s as wide as some lanes.'},
+  {id:'limousine',   name:'Stretch Limo',       type:'car',          lengthM:10.0,  emoji:'🚗', color:'#0f172a',
+   desc:'A stretched luxury car, often used for proms and VIPs. Standard stretch limos run about 10 metres.'},
+  {id:'formula1',    name:'Formula 1 Car',      type:'car',          lengthM:5.6,   emoji:'🏎', color:'#dc2626',
+   desc:'The fastest racing cars on Earth. An F1 car is 5.6 m long but just 1 m tall, built entirely for speed.'},
+  {id:'nascar',      name:'NASCAR Stock Car',   type:'car',          lengthM:5.4,   emoji:'🏎', color:'#f59e0b',
+   desc:'Purpose-built oval racers that hit 320 km/h. Slightly shorter than an F1 car but much heavier.'},
+  {id:'schoolbus',   name:'School Bus',         type:'car',          lengthM:11.9,  emoji:'🚌', color:'#eab308',
+   desc:'The classic yellow school bus. About 12 metres long and tall enough for kids to stand inside.'},
+
+  // ── TRUCKS ───────────────────────────────────────────
+  {id:'semi',        name:'Semi Truck',         type:'truck',        lengthM:22.0,  emoji:'🚛', color:'#475569',
+   desc:'A full articulated tractor-trailer rig. At 22 m, these highway giants carry most of the goods we buy.'},
+  {id:'cement',      name:'Cement Mixer',       type:'truck',        lengthM:8.5,   emoji:'🚚', color:'#94a3b8',
+   desc:'That spinning drum on wheels. About 8.5 m long, the drum holds up to 9 cubic metres of wet concrete.'},
+  {id:'firetruck',   name:'Fire Engine',        type:'truck',        lengthM:10.5,  emoji:'🚒', color:'#ef4444',
+   desc:'A standard pumper fire engine. At 10.5 m, it carries water, hoses, and a full crew of firefighters.'},
+  {id:'garbage',     name:'Garbage Truck',      type:'truck',        lengthM:9.1,   emoji:'🚛', color:'#4ade80',
+   desc:'The unsung hero of city living. A rear-loader garbage truck is about 9 m long and can hold 12 tonnes of waste.'},
+  {id:'monster',     name:'Monster Truck',      type:'truck',        lengthM:4.8,   emoji:'🚙', color:'#7c3aed',
+   desc:'The king of the arena! Monster trucks are about 4.8 m long but ride 1.7 m off the ground on tyres taller than most people.'},
+  {id:'mining_truck',name:'Liebherr T 284',     type:'truck',        lengthM:14.5,  emoji:'🚛', color:'#b45309',
+   desc:'One of the world\'s largest mining dump trucks. 14.5 m long, 8.8 m wide, and can carry 363 tonnes in one load.'},
+
+  // ── CONSTRUCTION ─────────────────────────────────────
+  {id:'bobcat',      name:'Bobcat Skid Steer',  type:'construction', lengthM:3.6,   emoji:'🏗', color:'#f59e0b',
+   desc:'The nimble workhorse of construction sites. Just 3.6 m long, it can spin in its own footprint.'},
+  {id:'bulldozer',   name:'Bulldozer (D9)',      type:'construction', lengthM:6.9,   emoji:'🚜', color:'#f59e0b',
+   desc:'A Caterpillar D9 bulldozer — 6.9 m of pushing power. Used to clear land and push enormous amounts of earth.'},
+  {id:'excavator',   name:'Excavator',          type:'construction', lengthM:9.5,   emoji:'🏗', color:'#d97706',
+   desc:'The digging arm you see on every building site. A large excavator is about 9.5 m long with a reach of over 10 m.'},
+  {id:'tower_crane', name:'Tower Crane',        type:'construction', lengthM:80.0,  emoji:'🏗', color:'#dc2626',
+   desc:'Reaches up to 80 m tall (and the arm can span 80 m). Tower cranes build the skyscrapers above them.'},
+  {id:'bagger288',   name:'Bagger 288',         type:'construction', lengthM:220.0, emoji:'⛏', color:'#78350f',
+   desc:'The world\'s largest land vehicle. This bucket-wheel excavator is 220 m long, 96 m tall, and weighs 13,500 tonnes. It moves at 0.6 km/h.'},
+
+  // ── MILITARY ─────────────────────────────────────────
+  {id:'humvee',      name:'Humvee',             type:'military',     lengthM:4.6,   emoji:'🪖', color:'#4d7c0f',
+   desc:'The military\'s all-terrain workhorse. 4.6 m long and built to handle almost any terrain on Earth.'},
+  {id:'abrams',      name:'M1 Abrams Tank',     type:'military',     lengthM:9.8,   emoji:'🪖', color:'#365314',
+   desc:'America\'s main battle tank. At 9.8 m long and weighing 63 tonnes, it can still hit 72 km/h on roads.'},
+  {id:'apache',      name:'Apache Helicopter',  type:'military',     lengthM:17.7,  emoji:'🚁', color:'#166534',
+   desc:'The US Army\'s attack helicopter. 17.7 m long with stub wings, armed with missiles and a 30mm cannon.'},
+  {id:'destroyer',   name:'Arleigh Burke Destroyer', type:'military', lengthM:154.0, emoji:'🚢', color:'#1e3a5f',
+   desc:'A guided missile destroyer. 154 m long, packed with radar, missiles, and a crew of 280 sailors.'},
+  {id:'carrier',     name:'USS Gerald Ford',    type:'military',     lengthM:337.0, emoji:'🛸', color:'#1e3a8a',
+   desc:'The world\'s largest aircraft carrier. At 337 m long, it carries 75+ aircraft and a crew of over 4,500.'},
+
+  // ── AIRCRAFT ─────────────────────────────────────────
+  {id:'cessna',      name:'Cessna 172',         type:'aircraft',     lengthM:8.3,   emoji:'✈', color:'#7dd3fc',
+   desc:'The most popular training aircraft in history. At 8.3 m, millions of pilots have learned to fly in a Cessna 172.'},
+  {id:'b737',        name:'Boeing 737',         type:'aircraft',     lengthM:33.6,  emoji:'✈', color:'#0369a1',
+   desc:'The world\'s best-selling airliner. A 737-800 is 33.6 m long and carries up to 189 passengers.'},
+  {id:'b747',        name:'Boeing 747',         type:'aircraft',     lengthM:70.6,  emoji:'✈', color:'#1d4ed8',
+   desc:'The iconic "Jumbo Jet." At 70.6 m, this double-deck giant revolutionised air travel when it launched in 1969.'},
+  {id:'a380',        name:'Airbus A380',        type:'aircraft',     lengthM:72.7,  emoji:'✈', color:'#1e40af',
+   desc:'The world\'s largest passenger airliner. Two full decks, 72.7 m long, carrying up to 853 passengers.'},
+  {id:'f22',         name:'F-22 Raptor',        type:'aircraft',     lengthM:18.9,  emoji:'✈', color:'#475569',
+   desc:'The most advanced stealth fighter jet. 18.9 m long and able to cruise at supersonic speeds without afterburner.'},
+  {id:'sr71',        name:'SR-71 Blackbird',    type:'aircraft',     lengthM:32.7,  emoji:'✈', color:'#1c1917',
+   desc:'The fastest jet ever built — Mach 3.3 (3,540 km/h). At 32.7 m, this Cold War spy plane still holds records today.'},
+  {id:'an225',       name:'Antonov An-225',     type:'aircraft',     lengthM:84.0,  emoji:'✈', color:'#94a3b8',
+   desc:'The world\'s largest cargo aircraft ever built. At 84 m long with a 88 m wingspan, it could carry 250 tonnes.'},
+  {id:'concorde',    name:'Concorde',           type:'aircraft',     lengthM:61.7,  emoji:'✈', color:'#e2e8f0',
+   desc:'The supersonic passenger jet that crossed the Atlantic in 3.5 hours. Its distinctive drooped nose and 61.7 m length made it instantly recognisable.'},
+  {id:'b2',          name:'B-2 Spirit Bomber',  type:'aircraft',     lengthM:21.0,  emoji:'✈', color:'#1c1917',
+   desc:'The world\'s most advanced stealth bomber. At 21 m long but 52 m wide, it\'s more flying wing than plane.'},
+
+  // ── SPACECRAFT ───────────────────────────────────────
+  {id:'saturn_v',    name:'Saturn V Rocket',    type:'spacecraft',   lengthM:110.6, emoji:'🚀', color:'#f8fafc',
+   desc:'The rocket that took humans to the Moon. At 110.6 m tall, taller than the Statue of Liberty, it remains the most powerful rocket ever flown.'},
+  {id:'shuttle',     name:'Space Shuttle',      type:'spacecraft',   lengthM:56.1,  emoji:'🚀', color:'#cbd5e1',
+   desc:'NASA\'s iconic reusable spacecraft. 56.1 m tall on the launch pad, it flew 135 missions between 1981 and 2011.'},
+  {id:'starship',    name:'SpaceX Starship',    type:'spacecraft',   lengthM:121.0, emoji:'🚀', color:'#94a3b8',
+   desc:'The world\'s largest and most powerful rocket, currently being tested by SpaceX. At 121 m, it\'s designed to take humans back to the Moon and eventually to Mars.'},
+  {id:'falcon9',     name:'SpaceX Falcon 9',    type:'spacecraft',   lengthM:70.0,  emoji:'🚀', color:'#64748b',
+   desc:'The world\'s first orbital rocket to land and refly its booster. 70 m tall and has launched hundreds of missions.'},
+  {id:'iss',         name:'Intl. Space Station',type:'spacecraft',   lengthM:109.0, emoji:'🛸', color:'#e2e8f0',
+   desc:'The ISS is 109 m wide (about a football field!) and orbits Earth at 28,000 km/h, completing 16 orbits per day.'},
+
+  // ── SHIPS ────────────────────────────────────────────
+  {id:'rowboat',     name:'Rowboat',            type:'ship',         lengthM:4.0,   emoji:'🚣', color:'#92400e',
+   desc:'A simple human-powered boat. At about 4 m, a rowboat is one of the oldest forms of water transport.'},
+  {id:'speedboat',   name:'Speedboat',          type:'ship',         lengthM:6.5,   emoji:'⛵', color:'#0ea5e9',
+   desc:'A typical recreational speedboat. About 6.5 m long, capable of hitting 80+ km/h on flat water.'},
+  {id:'tugboat',     name:'Tugboat',            type:'ship',         lengthM:32.0,  emoji:'🚢', color:'#b91c1c',
+   desc:'Small but incredibly powerful. A harbour tug is about 32 m long yet can push ships thousands of times its own size.'},
+  {id:'container',   name:'Container Ship',     type:'ship',         lengthM:400.0, emoji:'🚢', color:'#334155',
+   desc:'Modern mega container ships are 400 m long — longer than 4 football fields — and carry up to 24,000 containers.'},
+  {id:'prelude',     name:'Prelude FLNG',       type:'ship',         lengthM:488.0, emoji:'🚢', color:'#0c4a6e',
+   desc:'The longest ship ever built. Shell\'s Prelude floating LNG platform is 488 m long and 74 m wide. It never moves under its own power.'},
+
+];
+
+// ═══════════════════════════════════════════════════════
+//  CATEGORIES
+// ═══════════════════════════════════════════════════════
+const CATEGORIES = [
+  {id:'all',          label:'All',           emoji:'🌍'},
+  {id:'bike',         label:'Bikes',         emoji:'🚲'},
+  {id:'car',          label:'Cars',          emoji:'🚗'},
+  {id:'truck',        label:'Trucks',        emoji:'🚛'},
+  {id:'construction', label:'Construction',  emoji:'🏗'},
+  {id:'military',     label:'Military',      emoji:'🪖'},
+  {id:'aircraft',     label:'Aircraft',      emoji:'✈'},
+  {id:'spacecraft',   label:'Spacecraft',    emoji:'🚀'},
+  {id:'ship',         label:'Ships',         emoji:'🚢'},
+];
+
+const TYPE_COLORS = {
+  bike:'#f97316', car:'#3b82f6', truck:'#64748b',
+  construction:'#f59e0b', military:'#4ade80',
+  aircraft:'#7dd3fc', spacecraft:'#c084fc', ship:'#38bdf8'
+};
+
+function typeColor(t) { return TYPE_COLORS[t] || '#fff'; }
+
+function fmtLen(m) {
+  if (m >= 1000) return (m/1000).toFixed(2)+' km';
+  if (m >= 1)    return m.toFixed(1)+' m';
+  return (m*100).toFixed(0)+' cm';
+}
+
+
+// ═══════════════════════════════════════════════════════
+//  SCALE VIEW  (length = horizontal bar)
+// ═══════════════════════════════════════════════════════
+const MAX_PX = 900, MIN_PX = 6;
+
+function buildScaleView(oA, oB) {
+  const inner = document.getElementById('canvasInner');
+  const label = document.getElementById('scaleLabel');
+  inner.innerHTML = '';
+
+  const maxL = Math.max(oA.lengthM, oB.lengthM);
+  const minL = Math.min(oA.lengthM, oB.lengthM);
+  const scale = MAX_PX / maxL;
+  const tooSmall = (minL * scale) < MIN_PX;
+
+  inner.style.minHeight = '160px';
+
+  [oA, oB].forEach((obj, idx) => {
+    const rawPx = obj.lengthM * scale;
+    const px = Math.max(rawPx, MIN_PX);
+    // Vehicle height: rough aspect ratio per category
+    const aspectH = {bike:.45, car:.28, truck:.32, construction:.4, military:.3, aircraft:.18, spacecraft:6, ship:.12};
+    const hPx = Math.max(px * (aspectH[obj.type] || .3), 14);
+
+    const col = document.createElement('div');
+    col.className = 'obj-col';
+    col.style.alignItems = 'flex-start';
+    col.style.paddingBottom = '24px';
+    col.innerHTML = `
+      <div class="vehicle-icon" style="width:${px}px;height:${Math.max(hPx,30)}px;font-size:${Math.min(Math.max(hPx*.9,18),80)}px;justify-content:flex-start;">
+        <span title="${obj.name}" style="line-height:1">${obj.emoji}</span>
+        <div style="height:4px;width:${px}px;background:linear-gradient(90deg,${obj.color},${obj.color}55);border-radius:2px;position:absolute;bottom:0;left:0;"></div>
+      </div>
+      <div class="obj-col-label" style="align-items:flex-start;margin-top:8px;">
+        <div class="obj-col-name" style="max-width:${Math.max(px,80)}px;text-align:left;">${obj.name}</div>
+        <div class="obj-col-type" style="color:${typeColor(obj.type)};text-align:left;">${obj.type}</div>
+        <div style="font-size:.48rem;color:var(--dim);margin-top:2px;">${fmtLen(obj.lengthM)}</div>
+      </div>`;
+    inner.appendChild(col);
+  });
+
+  const smaller = oA.lengthM < oB.lengthM ? oA : oB;
+  if (tooSmall) {
+    label.innerHTML = `⚠ <strong style="color:var(--accent2)">${smaller.name}</strong> would be invisible at true scale — shown at minimum size. That's how big the difference is!`;
+  } else {
+    label.textContent = '↔ Both vehicles at identical true scale — scroll right if needed';
+  }
+}
+
+// ═══════════════════════════════════════════════════════
+//  COMPARE
+// ═══════════════════════════════════════════════════════
+function runCompare() {
+  const idA = document.getElementById('selA').value;
+  const idB = document.getElementById('selB').value;
+  const oA = VEHICLES.find(v=>v.id===idA);
+  const oB = VEHICLES.find(v=>v.id===idB);
+  if (!oA||!oB) return;
+
+  buildScaleView(oA, oB);
+
+  const panel = document.getElementById('cmpPanel');
+  panel.classList.add('visible');
+
+  const ratio = Math.max(oA.lengthM, oB.lengthM) / Math.min(oA.lengthM, oB.lengthM);
+  const larger  = oA.lengthM >= oB.lengthM ? oA : oB;
+  const smaller = oA.lengthM <  oB.lengthM ? oA : oB;
+
+  // Log-scale icon sizes for info panel
+  const MAX_CMP=100, MIN_CMP=20;
+  const lA=Math.log10(Math.max(oA.lengthM,.01)), lB=Math.log10(Math.max(oB.lengthM,.01));
+  const lMin=Math.min(lA,lB), lR=Math.max(Math.abs(lA-lB),.5);
+  const sA=MIN_CMP+((lA-lMin)/lR)*(MAX_CMP-MIN_CMP);
+  const sB=MIN_CMP+((lB-lMin)/lR)*(MAX_CMP-MIN_CMP);
+
+  document.getElementById('cmpObjects').innerHTML = `
+    <div class="cmp-obj">
+      <div style="font-size:${Math.max(sA,MIN_CMP)}px;line-height:1">${oA.emoji}</div>
+      <div class="cmp-name">${oA.name}</div>
+      <div class="cmp-stat">${fmtLen(oA.lengthM)} long</div>
+    </div>
+    <div class="cmp-vs">VS</div>
+    <div class="cmp-obj">
+      <div style="font-size:${Math.max(sB,MIN_CMP)}px;line-height:1">${oB.emoji}</div>
+      <div class="cmp-name">${oB.name}</div>
+      <div class="cmp-stat">${fmtLen(oB.lengthM)} long</div>
+    </div>`;
+
+  const rf = r => r>=1e6?(r/1e6).toFixed(1)+' million':
+                  r>=1000?Math.round(r).toLocaleString():
+                  r.toFixed(1);
+
+  document.getElementById('cmpRatio').textContent =
+    `${larger.name} is ${rf(ratio)}× longer than ${smaller.name}`;
+
+  let extra = '';
+  if (ratio > 5) {
+    const count = Math.round(ratio);
+    extra = `<br><br><span style="color:var(--accent3)">🤯 Mind-bender:</span> You could line up <strong style="color:var(--gold)">${count} ${smaller.name}s</strong> end-to-end to match the length of one <strong style="color:var(--gold)">${larger.name}</strong>!`;
+  }
+
+  document.getElementById('cmpDesc').innerHTML =
+    `<strong>${oA.name}:</strong> ${oA.desc}<br><br><strong>${oB.name}:</strong> ${oB.desc}${extra}`;
+
+  document.getElementById('scaleNote').textContent =
+    ratio > 10
+    ? '⚠ True-scale view above: the smaller vehicle may appear as a tiny sliver — that\'s how extreme this really is!'
+    : '↔ True-scale bars above show both vehicles at the same metres-per-pixel.';
+
+  panel.scrollIntoView({behavior:'smooth', block:'start'});
+}
+
+// ═══════════════════════════════════════════════════════
+//  GRID
+// ═══════════════════════════════════════════════════════
+let gridFilter='all', gridSelA=null, gridSelB=null;
+
+function buildCatTabs() {
+  const wrap = document.getElementById('catTabs');
+  wrap.innerHTML='';
+  CATEGORIES.forEach(cat => {
+    const d = document.createElement('div');
+    d.className='cat-tab'+(cat.id==='all'?' active':'');
+    d.textContent=`${cat.emoji} ${cat.label}`;
+    d.onclick=()=>{
+      gridFilter=cat.id;
+      document.querySelectorAll('.cat-tab').forEach(t=>t.classList.remove('active'));
+      d.classList.add('active');
+      renderGrid();
+    };
+    wrap.appendChild(d);
+  });
+}
+
+function renderGrid() {
+  const search = document.getElementById('searchBar').value.toLowerCase().trim();
+  const list = VEHICLES.filter(v=>{
+    const catOk = gridFilter==='all' || v.type===gridFilter;
+    const searchOk = !search || v.name.toLowerCase().includes(search) || v.type.toLowerCase().includes(search);
+    return catOk && searchOk;
+  });
+
+  document.getElementById('countBadge').textContent = `${list.length} vehicle${list.length!==1?'s':''} shown`;
+
+  const grid = document.getElementById('objectGrid');
+  grid.innerHTML='';
+
+  if (list.length===0) {
+    grid.innerHTML='<div style="grid-column:1/-1;text-align:center;color:var(--dim);font-size:.65rem;padding:30px">No vehicles match your search.</div>';
+    return;
+  }
+
+  list.forEach(obj=>{
+    const card=document.createElement('div');
+    card.className='grid-card'+(gridSelA===obj.id?' sel-a':gridSelB===obj.id?' sel-b':'');
+    card.innerHTML=`
+      <div class="grid-emoji">${obj.emoji}</div>
+      <div class="grid-name">${obj.name}</div>
+      <div class="grid-type" style="color:${typeColor(obj.type)}">${obj.type}</div>
+      <div class="grid-length">${fmtLen(obj.lengthM)}</div>`;
+    card.addEventListener('click',()=>selectCard(obj.id));
+    grid.appendChild(card);
+  });
+}
+
+function selectCard(id) {
+  if (!gridSelA||(gridSelA&&gridSelB)) {
+    gridSelA=id; gridSelB=null;
+    document.getElementById('selA').value=id;
+  } else if (gridSelA&&!gridSelB&&id!==gridSelA) {
+    gridSelB=id;
+    document.getElementById('selB').value=id;
+    runCompare();
+  }
+  renderGrid();
+}
+
+// ═══════════════════════════════════════════════════════
+//  SELECTS + INIT
+// ═══════════════════════════════════════════════════════
+function buildSelects() {
+  const order = ['bike','car','truck','construction','military','aircraft','spacecraft','ship'];
+  const grouped = {};
+  order.forEach(t=>{ grouped[t]=[]; });
+  VEHICLES.forEach(v=>{ if(grouped[v.type]) grouped[v.type].push(v); });
+
+  ['selA','selB'].forEach((sid,i)=>{
+    const sel=document.getElementById(sid);
+    sel.innerHTML='';
+    order.forEach(type=>{
+      if (!grouped[type].length) return;
+      const og=document.createElement('optgroup');
+      og.label=type.charAt(0).toUpperCase()+type.slice(1)+'s';
+      grouped[type].forEach(v=>{
+        const opt=document.createElement('option');
+        opt.value=v.id; opt.textContent=`${v.emoji} ${v.name}`;
+        og.appendChild(opt);
+      });
+      sel.appendChild(og);
+    });
+    sel.value = i===0?'mini':'carrier';
+  });
+}
+
+buildSelects();
+buildCatTabs();
+renderGrid();
+setTimeout(runCompare, 150);
+</script>
+</body>
+</html>
